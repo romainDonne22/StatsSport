@@ -149,7 +149,11 @@ CREATE TABLE IF NOT EXISTS stats_meta (
 '''
 
 def connect(db_path: Path | str | None = None):
-    path = Path(db_path or DB_PATH)
+    if db_path is None:
+        from .config import get_db_path
+        path = get_db_path()
+    else:
+        path = Path(db_path)
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path)
     conn.row_factory = sqlite3.Row
@@ -157,6 +161,31 @@ def connect(db_path: Path | str | None = None):
     conn.execute("PRAGMA journal_mode = WAL")
     return conn
 
+def fix_activity_dates(db_path: Path | str | None = None):
+    from datetime import datetime, timezone
+    with connect(db_path) as conn:
+        cursor = conn.execute("SELECT id, started_at FROM activities WHERE started_at IS NOT NULL")
+        updates = []
+        for row in cursor.fetchall():
+            act_id, raw_date = row["id"], row["started_at"]
+            if not raw_date:
+                continue
+            s = str(raw_date).strip()
+            if s.isdigit():
+                try:
+                    v = float(s)
+                    ts = v + 631065600 if v < 1500000000 else v
+                    if ts > 1e11:
+                        ts /= 1000.0
+                    iso = datetime.fromtimestamp(ts, tz=timezone.utc).isoformat()
+                    updates.append((iso, act_id))
+                except Exception:
+                    pass
+        if updates:
+            conn.executemany("UPDATE activities SET started_at=? WHERE id=?", updates)
+            conn.commit()
+
 def initialize(db_path: Path | str | None = None):
     with connect(db_path) as conn:
         conn.executescript(SCHEMA)
+    fix_activity_dates(db_path)

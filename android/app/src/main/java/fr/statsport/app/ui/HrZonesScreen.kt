@@ -33,11 +33,9 @@ private val ZONE_COLORS = listOf(
 @Composable
 fun HrZonesScreen(repo: Repository) {
     val version by repo.version.collectAsState()
-    val key by repo.currentKey.collectAsState()
     var data by remember { mutableStateOf<HrData?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(version, key) {
-        if (key.isEmpty()) return@LaunchedEffect
+    LaunchedEffect(version) {
         try {
             data = Models.hr(repo.json("hr_zones"))
         } catch (e: Exception) {
@@ -49,11 +47,12 @@ fun HrZonesScreen(repo: Repository) {
         EmptyMsg("Erreur : $error")
         return
     }
-    data ?: run {
+    val d = data
+    if (d == null) {
         LoadingBox()
         return
     }
-    if (data.groups.isEmpty()) {
+    if (d.groups.isEmpty()) {
         EmptyMsg("Aucune activité avec FC dans les stats précalculées. " +
             "Cliquez sur « 🧮 Calculer les stats » (onglet ⚙️ Import).")
         return
@@ -72,7 +71,7 @@ fun HrZonesScreen(repo: Repository) {
                 "(méthode de Karvonen, zones sur la réserve FC).",
             style = MaterialTheme.typography.bodySmall,
         )
-        data.groups.forEach { g ->
+        d.groups.forEach { g ->
             Text(g.title, style = MaterialTheme.typography.titleLarge)
             ZoneBars(g.zones.map { HrZoneBar(it.name, it.lo, it.hi) }, ZONE_COLORS)
             Text(

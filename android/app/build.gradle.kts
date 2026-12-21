@@ -1,7 +1,10 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
-    id("dev.chaquopy")
+    id("org.jetbrains.kotlin.plugin.compose")
+    id("com.chaquo.python")
 }
 
 android {
@@ -14,6 +17,10 @@ android {
         targetSdk = 34
         versionCode = 1
         versionName = "1.0"
+
+        ndk {
+            abiFilters += listOf("arm64-v8a", "x86_64")
+        }
     }
 
     buildTypes {
@@ -29,14 +36,16 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions {
-        jvmTarget = "17"
-    }
+
     buildFeatures {
         compose = true
     }
-    composeOptions {
-        kotlinCompilerExtensionVersion = "1.5.14"
+
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_17)
     }
 }
 
@@ -44,12 +53,12 @@ android {
 // dans l'APK. Le package `sportdata` est copié dans src/main/python/ par
 // sync_python.ps1 (ou `cp -r ../sportdata app/src/main/python/`).
 chaquopy {
-    version = "3.11"
-    // Clé de licence Chaquopy si requise par votre licence (voir chaquopy.com) :
-    // license = "XXXX-XXXX-XXXX-XXXX"
-    pip {
-        package("numpy>=1.26")
-        package("pandas>=2.1")
+    defaultConfig {
+        pip {
+            install("numpy>=1.26")
+            install("pandas>=2.1")
+            install("fitdecode")
+        }
     }
 }
 

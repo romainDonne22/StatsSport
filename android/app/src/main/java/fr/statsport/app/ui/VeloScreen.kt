@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -40,12 +41,10 @@ private val GROUP_COLORS = listOf(
 @Composable
 fun VeloScreen(repo: Repository) {
     val version by repo.version.collectAsState()
-    val key by repo.currentKey.collectAsState()
     var includeVirtual by remember { mutableStateOf(false) }
     var data by remember { mutableStateOf<VeloData?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(version, key, includeVirtual) {
-        if (key.isEmpty()) return@LaunchedEffect
+    LaunchedEffect(version, includeVirtual) {
         try {
             data = Models.velo(repo.json("velo", includeVirtual))
         } catch (e: Exception) {
@@ -57,11 +56,12 @@ fun VeloScreen(repo: Repository) {
         EmptyMsg("Erreur : $error")
         return
     }
-    data ?: run {
+    val d = data
+    if (d == null) {
         LoadingBox()
         return
     }
-    if (data.records.isEmpty() && data.table.isEmpty()) {
+    if (d.records.isEmpty() && d.table.isEmpty() && d.distByYear.isEmpty()) {
         EmptyMsg("Aucune activité vélo dans la base. " +
             "Commencez par l'onglet ⚙️ Import.")
         return
@@ -81,42 +81,61 @@ fun VeloScreen(repo: Repository) {
             Text("Inclure le vélo virtuel", style = MaterialTheme.typography.bodyMedium)
         }
 
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            KpiCard("Distance totale Vélo", fmt1(d.totalKm) + " km", Modifier.fillMaxWidth())
+        }
+
+        if (d.distByYear.isNotEmpty()) {
+            Text("Évolution de la distance par année", style = MaterialTheme.typography.titleMedium)
+            SimpleBarChart(
+                d.distByYear.map { BarItem(it.year.toString(), it.km.toFloat(), Color(0xFFFB8C00)) },
+                format = { String.format(Locale.FRANCE, "%.0f", it) + " km" },
+            )
+        }
+
         // Records tous temps + plus longue sortie + max D+.
-        Row(
-            Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            data.records.forEach { r ->
-                Column(Modifier.width(120.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    KpiCard("Record ${r.cat}", fmtTime(r.time), Modifier.fillMaxWidth())
-                    Text(
-                        (r.speed?.let { String.format(Locale.FRANCE, "%.1f", it) + " km/h" } ?: "") +
-                            " · " + fmtDate(r.date),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+        if (d.records.isNotEmpty() || d.longestKm != null || d.maxd != null) {
+            Text("Records et performances", style = MaterialTheme.typography.titleMedium)
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                d.records.forEach { r ->
+                    Column(Modifier.width(120.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        KpiCard("Record ${r.cat}", fmtTime(r.time), Modifier.fillMaxWidth())
+                        Text(
+                            (r.speed?.let { String.format(Locale.FRANCE, "%.1f", it) + " km/h" } ?: "") +
+                                " · " + fmtDate(r.date),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
-            }
-            Column(Modifier.width(120.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                KpiCard("Plus longue", fmt1(data.longestKm) + " km", Modifier.fillMaxWidth())
-                Text(fmtDate(data.longestDate),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Column(Modifier.width(120.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                KpiCard("Max D+", fmtInt(data.maxd) + " m", Modifier.fillMaxWidth())
-                Text(fmtDate(data.maxdDate),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (d.longestKm != null) {
+                    Column(Modifier.width(120.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        KpiCard("Plus longue", fmt1(d.longestKm) + " km", Modifier.fillMaxWidth())
+                        Text(fmtDate(d.longestDate),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                if (d.maxd != null) {
+                    Column(Modifier.width(120.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        KpiCard("Max D+", fmtInt(d.maxd) + " m", Modifier.fillMaxWidth())
+                        Text(fmtDate(d.maxdDate),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
             }
         }
 
         // Tableau année × record.
-        Text("Records par année", style = MaterialTheme.typography.titleMedium)
-        Row(Modifier.horizontalScroll(rememberScrollState())) {
+        if (d.table.isNotEmpty()) {
+            Text("Records par année", style = MaterialTheme.typography.titleMedium)
             DataGrid(
                 listOf("Année") + VELO_CATS + listOf("Plus longue (km)", "Max D+ (m)"),
-                data.table.map { t ->
+                d.table.map { t ->
                     listOf(t.year.toString()) +
                         VELO_CATS.map { c -> fmtTime(t.cells[c]) } +
                         listOf(fmt1(t.longestKm), fmtInt(t.maxd))
@@ -125,28 +144,28 @@ fun VeloScreen(repo: Repository) {
         }
 
         // Puissance.
-        if (data.curve.isNotEmpty()) {
+        if (d.curve.isNotEmpty()) {
             Text("⚡ Puissance — meilleure W/kg par durée",
                 style = MaterialTheme.typography.titleMedium)
-            val groups = data.curve.map { it.group }.distinct()
+            val groups = d.curve.map { it.group }.distinct()
             SimpleLineChart(
                 series = groups.mapIndexed { i, g ->
                     LineSeries(g, GROUP_COLORS[i % GROUP_COLORS.size],
-                        data.curve.filter { it.group == g }
+                        d.curve.filter { it.group == g }
                             .map { DUR_POWER.indexOf(it.d).toFloat() to it.wkg.toFloat() })
                 },
                 xLabels = DUR_LABELS,
-                yFormat = { String.format("%.1f", it) },
+                yFormat = { String.format(Locale.FRANCE, "%.1f", it) },
             )
-            val weightsTxt = data.weights.entries.joinToString(", ") { (g, r) ->
+            val weightsTxt = d.weights.entries.joinToString(", ") { (g, r) ->
                 "$g : ${r[0].toInt()}-${r[1].toInt()} kg"
             }
             Text(
                 "Meilleure puissance moyenne (W/kg) en temps de mouvement, par année et par " +
                     "type. Poids : $weightsTxt" +
-                    (data.pwSince?.let { ". Puissance disponible depuis $it." } ?: "") +
-                    (if (data.excluded.isNotEmpty())
-                        ". Exclues : " + data.excluded.joinToString(", ") else ""),
+                    (d.pwSince?.let { ". Puissance disponible depuis $it." } ?: "") +
+                    (if (d.excluded.isNotEmpty())
+                        ". Exclues : " + d.excluded.joinToString(", ") else ""),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

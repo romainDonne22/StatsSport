@@ -7,14 +7,17 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import java.time.Instant
 import java.time.ZoneOffset
@@ -38,14 +41,29 @@ fun fmtTime(s: Double?): String {
     }
 }
 
+fun fmtTimeCap(s: Double?): String {
+    if (s == null || s.isNaN() || s <= 0) return "—"
+    val sec = Math.round(s)
+    val h = sec / 3600
+    val m = (sec % 3600) / 60
+    val ss = sec % 60
+    return when {
+        h > 0 -> "%dh%02dmin%02ds".format(h, m, ss)
+        m > 0 -> "%dmin%02ds".format(m, ss)
+        else -> "%ds".format(ss)
+    }
+}
+
 fun fmtPace(paceS: Double?): String {
-    if (paceS == null || paceS.isNaN()) return "—"
-    val m = paceS / 60
-    val s = paceS - m * 60
-    return "%d:%02d".format(m.toLong(), s.toLong())
+    if (paceS == null || paceS.isNaN() || paceS <= 0) return "—"
+    val totalSec = Math.round(paceS)
+    val m = totalSec / 60
+    val s = totalSec % 60
+    return "%d:%02d/km".format(m, s)
 }
 
 private val DATE_FMT = DateTimeFormatter.ofPattern("dd/MM/yyyy")
+private val SHORT_DATE_FMT = DateTimeFormatter.ofPattern("dd/MM/yy")
 
 fun fmtDate(iso: String?): String {
     if (iso.isNullOrBlank()) return "—"
@@ -53,6 +71,20 @@ fun fmtDate(iso: String?): String {
         Instant.parse(iso).atZone(ZoneOffset.UTC).format(DATE_FMT)
     } catch (e: Exception) {
         iso.take(10)
+    }
+}
+
+fun fmtShortDate(iso: String?): String {
+    if (iso.isNullOrBlank()) return "—"
+    return try {
+        Instant.parse(iso).atZone(ZoneOffset.UTC).format(SHORT_DATE_FMT)
+    } catch (e: Exception) {
+        if (iso.length >= 10) {
+            val y = iso.substring(2, 4)
+            val m = iso.substring(5, 7)
+            val d = iso.substring(8, 10)
+            "$d/$m/$y"
+        } else iso
     }
 }
 
@@ -88,36 +120,62 @@ fun KpiCard(label: String, value: String, modifier: Modifier = Modifier) {
 }
 
 /**
- * Tableau simple (en-tête + lignes), cellules tronquées sur une ligne.
- * À envelopper dans horizontalScroll() si trop de colonnes pour l'écran.
+ * Tableau étiré sur toute la largeur de l'écran avec alignement vertical
+ * parfait des cellules et des en-têtes de colonnes.
  */
 @Composable
 fun DataGrid(headers: List<String>, rows: List<List<String>>, modifier: Modifier = Modifier) {
-    Column(modifier = modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)) {
-        Row(Modifier.background(MaterialTheme.colorScheme.surfaceVariant)) {
-            headers.forEach { h ->
+    if (headers.isEmpty()) return
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(MaterialTheme.colorScheme.surface)
+    ) {
+        // En-têtes
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.primaryContainer),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            headers.forEachIndexed { colIdx, h ->
                 Text(
                     text = h,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 4.dp, vertical = 8.dp),
                     style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    textAlign = if (colIdx == 0) TextAlign.Start else TextAlign.Center,
                     maxLines = 1,
                 )
             }
         }
-        rows.forEachIndexed { i, r ->
+        // Lignes de contenu
+        rows.forEachIndexed { rowIndex, r ->
             Row(
-                Modifier.background(
-                    if (i % 2 == 0) Color.Transparent
-                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
-                )
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        if (rowIndex % 2 == 0) Color.Transparent
+                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                    ),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                r.forEach { c ->
+                headers.indices.forEach { colIdx ->
+                    val cellText = r.getOrNull(colIdx) ?: ""
                     Text(
-                        text = c,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                        text = cellText,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 4.dp, vertical = 6.dp),
                         style = MaterialTheme.typography.bodySmall,
-                        maxLines = 1,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        textAlign = if (colIdx == 0) TextAlign.Start else TextAlign.Center,
+                        maxLines = 4,
                     )
                 }
             }

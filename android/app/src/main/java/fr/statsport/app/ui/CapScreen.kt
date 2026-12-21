@@ -38,11 +38,9 @@ private val CAT_COLORS = listOf(
 @Composable
 fun CapScreen(repo: Repository) {
     val version by repo.version.collectAsState()
-    val key by repo.currentKey.collectAsState()
     var data by remember { mutableStateOf<CapData?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(version, key) {
-        if (key.isEmpty()) return@LaunchedEffect
+    LaunchedEffect(version) {
         try {
             data = Models.cap(repo.json("cap"))
         } catch (e: Exception) {
@@ -54,11 +52,12 @@ fun CapScreen(repo: Repository) {
         EmptyMsg("Erreur : $error")
         return
     }
-    data ?: run {
+    val d = data
+    if (d == null) {
         LoadingBox()
         return
     }
-    if (data.records.isEmpty()) {
+    if (d.records.isEmpty() && d.distByYear.isEmpty()) {
         EmptyMsg("Aucune course à pied exploitable dans la base. " +
             "Commencez par l'onglet ⚙️ Import.")
         return
@@ -73,60 +72,72 @@ fun CapScreen(repo: Repository) {
     ) {
         Text("🏃 Performance CAP", style = MaterialTheme.typography.headlineSmall)
 
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            KpiCard("Distance totale CAP", fmt1(d.totalKm) + " km", Modifier.fillMaxWidth())
+        }
+
+        if (d.distByYear.isNotEmpty()) {
+            Text("Évolution de la distance par année", style = MaterialTheme.typography.titleMedium)
+            SimpleBarChart(
+                d.distByYear.map { BarItem(it.year.toString(), it.km.toFloat(), Color(0xFF43A047)) },
+                format = { String.format(Locale.FRANCE, "%.0f", it) + " km" },
+            )
+        }
+
         // Records tous temps.
-        Row(
-            Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            data.records.forEach { r ->
-                Column(Modifier.width(128.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    KpiCard("Record ${r.cat}", fmtPace(r.pace) + " /km",
-                        Modifier.fillMaxWidth())
-                    Text(
-                        fmtTime(r.time) + " · " + fmtDate(r.date),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+        if (d.records.isNotEmpty()) {
+            Text("Records tous temps", style = MaterialTheme.typography.titleMedium)
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                d.records.forEach { r ->
+                    Column(Modifier.width(128.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        KpiCard("Record ${r.cat}", fmtPace(r.pace),
+                            Modifier.fillMaxWidth())
+                        Text(
+                            fmtTime(r.time) + " · " + fmtDate(r.date),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         }
 
-        // Meilleur min/km par année (→ VMA estimée).
-        Text("Meilleur min/km par année", style = MaterialTheme.typography.titleMedium)
-        Row(Modifier.horizontalScroll(rememberScrollState())) {
+        // Meilleures performances par année.
+        if (d.table.isNotEmpty()) {
+            Text("Records par année", style = MaterialTheme.typography.titleMedium)
             DataGrid(
                 listOf("Année") + CAP_CATS,
-                data.table.map { t ->
+                d.table.map { t ->
                     listOf(t.year.toString()) + CAP_CATS.map { c ->
                         val p = t.cells[c]
-                        if (p == null) "—"
-                        else {
-                            val vma = 3600.0 / p / (VMA_RULES[c] ?: 0.85)
-                            fmtPace(p) + " → " +
-                                String.format(Locale.FRANCE, "%.1f", vma)
-                        }
+                        val tm = t.times[c]
+                        val dt = t.dates[c]
+                        if (p == null || tm == null) "—"
+                        else "${fmtTimeCap(tm)}\n${fmtPace(p)}\n${fmtShortDate(dt)}"
                     }
                 },
             )
+            Text(
+                "Format des cases : Temps / Allure (/km) / Date (jj/mm/aa).",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
-        Text(
-            "min/km → VMA estimée (allure supposée à % de la VMA : 3 km 98 % · 5 km 95 % · " +
-                "10 km 90 % · 15 km 88 % · Semi 85 % · Marathon 80 %).",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
 
         // Exercices types à partir de la VMA de référence.
-        data.vmaRef?.let { v ->
+        d.vmaRef?.let { v ->
             Text(
                 "Exercices types — VMA de référence : " +
                     String.format(Locale.FRANCE, "%.1f", v) + " km/h" +
-                    (data.vmaSrc?.let { " ($it)" } ?: ""),
+                    (d.vmaSrc?.let { " ($it)" } ?: ""),
                 style = MaterialTheme.typography.titleMedium,
             )
             DataGrid(
                 listOf("% VMA", "Vitesse", "Allure", "Type"),
-                data.exercises.map {
+                d.exercises.map {
                     listOf(it.pct,
                         String.format(Locale.FRANCE, "%.1f", it.speed) + " km/h",
                         it.pace, it.type)
@@ -135,27 +146,29 @@ fun CapScreen(repo: Repository) {
         }
 
         // Évolution.
-        Text("Évolution (min/km)", style = MaterialTheme.typography.titleMedium)
-        val years = data.evolution.map { it.year }.distinct().sorted()
-        SimpleLineChart(
-            series = CAP_CATS.mapIndexed { i, c ->
-                LineSeries(c, CAT_COLORS[i % CAT_COLORS.size],
-                    data.evolution.filter { it.cat == c }
-                        .map { years.indexOf(it.year).toFloat() to it.paceMin.toFloat() })
-            },
-            xLabels = years.map { it.toString() },
-        )
+        if (d.evolution.isNotEmpty()) {
+            Text("Évolution (min/km)", style = MaterialTheme.typography.titleMedium)
+            val years = d.evolution.map { it.year }.distinct().sorted()
+            SimpleLineChart(
+                series = CAP_CATS.mapIndexed { i, c ->
+                    LineSeries(c, CAT_COLORS[i % CAT_COLORS.size],
+                        d.evolution.filter { it.cat == c }
+                            .map { years.indexOf(it.year).toFloat() to it.paceMin.toFloat() })
+                },
+                xLabels = years.map { it.toString() },
+            )
+        }
 
         // Détail des performances retenues.
-        Text("Détail des performances retenues",
-            style = MaterialTheme.typography.titleMedium)
-        Row(Modifier.horizontalScroll(rememberScrollState())) {
+        if (d.table.isNotEmpty()) {
+            Text("Détail des performances retenues",
+                style = MaterialTheme.typography.titleMedium)
             DataGrid(
-                listOf("Année", "Dist.", "min/km", "Date"),
-                data.table.flatMap { t ->
+                listOf("Année", "Dist.", "Allure", "Date"),
+                d.table.flatMap { t ->
                     CAP_CATS.mapNotNull { c ->
                         t.cells[c]?.let { p ->
-                            listOf(t.year.toString(), c, fmtPace(p), fmtDate(t.dates[c]))
+                            listOf(t.year.toString(), c, fmtPace(p), fmtShortDate(t.dates[c]))
                         }
                     }
                 },

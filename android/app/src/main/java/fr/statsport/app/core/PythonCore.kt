@@ -1,8 +1,9 @@
 package fr.statsport.app.core
 
 import android.content.Context
-import com.chaquopy.PyObject
-import com.chaquopy.PythonPlugin
+import com.chaquo.python.PyObject
+import com.chaquo.python.Python
+import com.chaquo.python.android.AndroidPlatform
 
 /**
  * Accès fin à l'interpréteur Python embarqué (Chaquopy).
@@ -13,12 +14,15 @@ import com.chaquopy.PythonPlugin
  */
 object PythonCore {
 
-    private var plugin: PythonPlugin? = null
+    private var pythonInstance: Python? = null
     private var coreModule: PyObject? = null
 
     fun init(context: Context) {
-        if (plugin == null) {
-            plugin = PythonPlugin(context.applicationContext)
+        if (pythonInstance == null) {
+            if (!Python.isStarted()) {
+                Python.start(AndroidPlatform(context.applicationContext))
+            }
+            pythonInstance = Python.getInstance()
         }
     }
 
@@ -28,9 +32,9 @@ object PythonCore {
      * (utilisées côté Python comme callbacks de progression).
      */
     fun call(method: String, vararg args: Any?): String {
-        val py = requireNotNull(plugin) { "PythonCore.init() non appelé" }.python
-        val module = coreModule ?: py.importModule("core").also { coreModule = it }
-        val result = module.callMethod(method, *args)
+        val py = requireNotNull(pythonInstance) { "PythonCore.init() non appelé" }
+        val module = coreModule ?: py.getModule("core").also { coreModule = it }
+        val result = module.callAttr(method, *args)
         return result.toString()
     }
 }

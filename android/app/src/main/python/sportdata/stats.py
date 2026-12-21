@@ -62,13 +62,13 @@ def _cap_best(conn):
     """Lignes gagnantes (année × distance) : meilleur pace."""
     acts = pd.read_sql_query(
         "SELECT id, started_at, distance_m, duration_s "
-        "FROM activities WHERE sport='running'", conn)
+        "FROM activities WHERE (LOWER(sport) LIKE '%running%' OR LOWER(sport) = 'running')", conn)
     if acts.empty:
         return []
     pts = pd.read_sql_query(
         "SELECT p.activity_id, p.timestamp, p.distance_m AS cum_m "
         "FROM activity_points p "
-        "JOIN activities a ON a.id = p.activity_id AND a.sport='running' "
+        "JOIN activities a ON a.id = p.activity_id AND (LOWER(a.sport) LIKE '%running%' OR LOWER(a.sport) = 'running') "
         "WHERE p.distance_m IS NOT NULL AND p.timestamp IS NOT NULL", conn)
     cands = []
     seg_pairs = set()
@@ -133,13 +133,13 @@ def _velo_rows(conn):
     """Lignes stats_velo : kind = 'split' | 'longest' | 'maxd'."""
     acts = pd.read_sql_query(
         "SELECT id, sub_sport, started_at, source_file, distance_m, duration_s, "
-        "elevation_gain_m FROM activities WHERE sport='cycling'", conn)
+        "elevation_gain_m FROM activities WHERE (LOWER(sport) LIKE '%cycling%' OR LOWER(sport) LIKE '%biking%')", conn)
     if acts.empty:
         return []
     pts = pd.read_sql_query(
         "SELECT p.activity_id, p.timestamp, p.distance_m AS cum_m "
         "FROM activity_points p "
-        "JOIN activities a ON a.id = p.activity_id AND a.sport='cycling' "
+        "JOIN activities a ON a.id = p.activity_id AND (LOWER(a.sport) LIKE '%cycling%' OR LOWER(a.sport) LIKE '%biking%') "
         "WHERE p.distance_m IS NOT NULL AND p.timestamp IS NOT NULL", conn)
     is_virtual = ((acts["sub_sport"] == "virtual_activity")
                   | acts["source_file"].fillna("").str.contains("_virtual_ride.zip"))
@@ -247,18 +247,18 @@ def _swim_best(conn):
     """Lignes gagnantes (année × distance) : meilleur temps de segment."""
     acts = pd.read_sql_query(
         "SELECT id, sub_sport, source_file, started_at, distance_m "
-        "FROM activities WHERE sport='swimming'", conn)
+        "FROM activities WHERE (LOWER(sport) LIKE '%swim%' OR LOWER(sport) = 'swimming')", conn)
     if acts.empty:
         return []
     pts = pd.read_sql_query(
         "SELECT p.activity_id, p.timestamp, p.distance_m AS cum_m "
         "FROM activity_points p "
-        "JOIN activities a ON a.id = p.activity_id AND a.sport='swimming' "
+        "JOIN activities a ON a.id = p.activity_id AND (LOWER(a.sport) LIKE '%swim%' OR LOWER(a.sport) = 'swimming') "
         "WHERE p.distance_m IS NOT NULL AND p.timestamp IS NOT NULL", conn)
     # Natations sans distance par point (piscine Garmin 2025-2026) :
     # trace reconstituée depuis les messages "length".
     need = pd.read_sql_query(
-        "SELECT a.id FROM activities a WHERE a.sport='swimming' AND NOT EXISTS ("
+        "SELECT a.id FROM activities a WHERE (LOWER(a.sport) LIKE '%swim%' OR LOWER(a.sport) = 'swimming') AND NOT EXISTS ("
         "SELECT 1 FROM activity_points p WHERE p.activity_id=a.id "
         "AND p.distance_m IS NOT NULL)", conn)
     extra = []
@@ -361,7 +361,7 @@ def _power_stats(conn):
     pw = pd.read_sql_query(
         "SELECT p.activity_id, p.timestamp, p.power_w, a.started_at, a.distance_m "
         "FROM activity_points p "
-        "JOIN activities a ON a.id = p.activity_id AND a.sport='cycling' "
+        "JOIN activities a ON a.id = p.activity_id AND (LOWER(a.sport) LIKE '%cycling%' OR LOWER(a.sport) LIKE '%biking%') "
         "WHERE p.power_w > 0 ORDER BY p.activity_id, p.timestamp", conn)
     prof = pd.read_sql_query(
         "SELECT f.activity_id, f.fields_json FROM fit_messages f "
@@ -372,7 +372,7 @@ def _power_stats(conn):
     excl = be[be["med_w"] > 500.0]
     beb = be[be["med_w"] <= 500.0].copy()
     acts = pd.read_sql_query(
-        "SELECT id, sub_sport, source_file FROM activities WHERE sport='cycling'", conn)
+        "SELECT id, sub_sport, source_file FROM activities WHERE (LOWER(sport) LIKE '%cycling%' OR LOWER(sport) LIKE '%biking%')", conn)
     is_virtual = ((acts["sub_sport"] == "virtual_activity")
                   | acts["source_file"].fillna("").str.contains("_virtual_ride.zip"))
     type_by_act = pd.Series(np.where(is_virtual.to_numpy(), "virtuel", "route"),
@@ -409,7 +409,7 @@ def _hr_zone_rows(conn):
     """Lignes stats_hr_zones : (activité, groupe) avec min/max de FC."""
     acts = pd.read_sql_query(
         "SELECT id, sport, sub_sport, source_file, started_at "
-        "FROM activities WHERE sport IN ('running', 'cycling')", conn)
+        "FROM activities WHERE (LOWER(sport) LIKE '%running%' OR LOWER(sport) LIKE '%cycling%' OR LOWER(sport) LIKE '%biking%')", conn)
     if acts.empty:
         return []
     hr = pd.read_sql_query(
@@ -426,8 +426,9 @@ def _hr_zone_rows(conn):
         return []
     is_virtual = ((d["sub_sport"] == "virtual_activity")
                   | d["source_file"].fillna("").str.contains("_virtual_ride.zip"))
+    is_cap = d["sport"].fillna("").str.lower().str.contains("running")
     d["groupe"] = np.where(
-        d["sport"] == "running", "cap",
+        is_cap, "cap",
         np.where(is_virtual.to_numpy(), "velo_virtual", "velo_route"))
     return d[["activity_id", "started_at", "groupe", "hr_min", "hr_max"]].to_dict("records")
 

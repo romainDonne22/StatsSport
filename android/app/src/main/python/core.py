@@ -23,9 +23,42 @@ import pandas as pd
 
 _configured = False
 
-SPORT_FR = {"cycling": "Vélo", "running": "Course à pied", "swimming": "Natation",
-            "hiking": "Randonnée", "training": "Musculation", "walking": "Marche",
-            "alpine_skiing": "Ski alpin", "rowing": "Aviron"}
+SPORT_FR = {"cycling": "Vélo", "biking": "Vélo", "running": "Course à pied",
+            "swimming": "Natation", "hiking": "Randonnée", "training": "Musculation",
+            "walking": "Marche", "alpine_skiing": "Ski alpin", "rowing": "Aviron"}
+
+CYCLING_SPORTS = {
+    "cycling", "biking", "road_biking", "mountain_biking", "gravel_cycling",
+    "e_biking", "indoor_cycling", "cyclocross", "virtual_cycling", "bmx"
+}
+RUNNING_SPORTS = {
+    "running", "trail_running", "treadmill_running", "track_running", "virtual_running"
+}
+SWIMMING_SPORTS = {
+    "swimming", "lap_swimming", "open_water_swimming"
+}
+
+def normalize_sport(s: str | None) -> str:
+    if not s:
+        return "Autre"
+    low = str(s).lower().strip()
+    if low in CYCLING_SPORTS or "cycling" in low or "biking" in low:
+        return "Vélo"
+    if low in RUNNING_SPORTS or "running" in low:
+        return "Course à pied"
+    if low in SWIMMING_SPORTS or "swim" in low:
+        return "Natation"
+    if "hike" in low or "hiking" in low:
+        return "Randonnée"
+    if "walk" in low or "walking" in low:
+        return "Marche"
+    if "train" in low or "muscul" in low:
+        return "Musculation"
+    if "ski" in low:
+        return "Ski alpin"
+    if "row" in low or "aviron" in low:
+        return "Aviron"
+    return SPORT_FR.get(low, str(s).capitalize())
 
 # Mêmes règles que app.py (page Performance CAP).
 VMA_RULES = {"3 km": 0.98, "5 km": 0.95, "10 km": 0.90, "15 km": 0.88,
@@ -54,8 +87,8 @@ def _require():
 def _conn():
     _require()
     from sportdata.db import connect
-    from sportdata.config import DB_PATH
-    return connect(DB_PATH)
+    from sportdata.config import get_db_path
+    return connect(get_db_path())
 
 
 def _f(v):
@@ -96,13 +129,19 @@ def configure(data_dir: str, api_key: str = "") -> str:
     global _configured
     d = Path(data_dir)
     (d / "raw").mkdir(parents=True, exist_ok=True)
-    os.environ["SPORTDATA_DB"] = str(d / "sportdata.db")
-    os.environ["SPORTDATA_RAW"] = str(d / "raw")
+    db_p = d / "sportdata.db"
+    raw_p = d / "raw"
+    os.environ["SPORTDATA_DB"] = str(db_p)
+    os.environ["SPORTDATA_RAW"] = str(raw_p)
     if api_key:
         os.environ["API_KEY_GARMIN"] = api_key.strip()
+    import sportdata.config as cfg
+    import sportdata.db as db
+    cfg.DB_PATH = db_p
+    cfg.RAW_DIR = raw_p
+    db.DB_PATH = db_p
     from sportdata.db import initialize
-    from sportdata.config import DB_PATH  # noqa: F401  (lit les env au 1er import)
-    initialize(DB_PATH)
+    initialize(db_p)
     _configured = True
     return json.dumps({"ok": True})
 
@@ -112,11 +151,11 @@ def download(start_iso: str, end_iso: str, force: bool, on_progress=None) -> str
 
     ``on_progress(done, total, label)`` est le callback Kotlin."""
     _require()
-    from sportdata.config import RAW_DIR
+    from sportdata.config import get_raw_dir
     from sportdata.garmin import GarminAPIError, download_activities
     try:
         results = download_activities(
-            date.fromisoformat(start_iso), date.fromisoformat(end_iso), RAW_DIR,
+            date.fromisoformat(start_iso), date.fromisoformat(end_iso), get_raw_dir(),
             force=bool(force),
             progress=(lambda d, t, l: on_progress(d, t, l))
             if on_progress is not None else None)
@@ -133,12 +172,18 @@ def download(start_iso: str, end_iso: str, force: bool, on_progress=None) -> str
     })
 
 
-def import_raw() -> str:
+def import_raw(on_progress=None) -> str:
     """Import des fichiers bruts (FIT/TCX) dans la base. Idempotent."""
     _require()
-    from sportdata.config import RAW_DIR
+    from sportdata.config import get_raw_dir, get_db_path
     from sportdata.fit_importer import import_source
-    results = import_source(RAW_DIR)
+    results = import_source(
+        get_raw_dir(),
+        db_path=get_db_path(),
+        raw_dir=get_raw_dir(),
+        on_progress=(lambda d, t, l: on_progress(d, t, l))
+        if on_progress is not None else None,
+    )
     return json.dumps({
         "ok": True,
         "imported": sum(r["status"] == "imported" for r in results),
@@ -151,16 +196,40 @@ def import_raw() -> str:
 def calculate_stats(on_progress=None) -> str:
     """Recalcule toutes les tables stats_* (une transaction)."""
     _require()
-    from sportdata.config import DB_PATH
+    from sportdata.config import get_db_path
     from sportdata.stats import calculate_all
     try:
         summary = calculate_all(
-            DB_PATH,
+            get_db_path(),
             progress=(lambda label: on_progress(0, 0, label))
             if on_progress is not None else None)
     except Exception as exc:  # noqa: BLE001
         return json.dumps({"ok": False, "error": f"{type(exc).__name__}: {exc}"})
     return json.dumps({"ok": True, **summary})
+
+
+def clear_db() -> str:
+    """Vide toutes les tables de la base SQLite et réinitialise les compteurs."""
+    _require()
+    with _conn() as conn:
+        tables = [
+            "imported_files", "fit_messages", "laps", "activity_points", "activities",
+            "stats_cap", "stats_velo", "stats_swim", "stats_power", "stats_power_excl",
+            "stats_hr_zones", "stats_meta"
+        ]
+        conn.execute("PRAGMA foreign_keys = OFF")
+        for table in tables:
+            try:
+                conn.execute(f"DELETE FROM {table}")
+            except Exception:
+                pass
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.commit()
+        try:
+            conn.execute("VACUUM")
+        except Exception:
+            pass
+    return json.dumps({"ok": True, "message": "Base de données vidée"})
 
 
 def stats_info() -> str:
@@ -195,18 +264,32 @@ def dashboard() -> str:
     d = acts.dropna(subset=["started_at"]).copy()
     if not d.empty:
         d["month"] = pd.to_datetime(d["started_at"], utc=True).dt.strftime("%Y-%m")
-        agg = d.groupby("month").agg(
+        d["sport_fr"] = d["sport"].map(normalize_sport)
+
+        agg_sport = d.groupby(["month", "sport_fr"]).agg(
+            km=("distance_m", lambda s: round(float(s.fillna(0).sum() / 1000.0), 1))
+        ).reset_index()
+
+        agg_month = d.groupby("month").agg(
             km=("distance_m", lambda s: round(float(s.fillna(0).sum() / 1000.0), 1)),
             hours=("duration_s", lambda s: round(float(s.fillna(0).sum() / 3600.0), 1)))
-        monthly = [{"month": m, "km": float(row["km"]), "hours": float(row["hours"])}
-                   for m, row in agg.iterrows()]
+
+        for m, row in agg_month.iterrows():
+            sports_for_m = agg_sport[agg_sport["month"] == m]
+            by_sport = {r["sport_fr"]: float(r["km"]) for _, r in sports_for_m.iterrows() if r["km"] > 0}
+            monthly.append({
+                "month": m,
+                "km": float(row["km"]),
+                "hours": float(row["hours"]),
+                "by_sport": by_sport,
+            })
     rows = []
     for r in acts.head(500).itertuples():
         km = _f(r.distance_m)
         dur = _f(r.duration_s)
         rows.append({
             "id": int(r.id), "date": r.started_at,
-            "sport": SPORT_FR.get(r.sport) or (r.sport or ""),
+            "sport": normalize_sport(r.sport),
             "km": round(km / 1000.0, 2) if km is not None else None,
             "dur": round(dur / 60.0, 1) if dur is not None else None,
             "elev": _f(r.elevation_gain_m),
@@ -303,6 +386,7 @@ def cap() -> str:
         table.append({
             "year": int(y),
             "cells": {r["cat"]: _f(r["pace_s"]) for _, r in g.iterrows()},
+            "times": {r["cat"]: _f(r["time_s"]) for _, r in g.iterrows()},
             "dates": {r["cat"]: r["started_at"] for _, r in g.iterrows()},
         })
     # VMA de référence : la plus haute VMA du tableau sur les 2 dernières années.
@@ -330,9 +414,20 @@ def cap() -> str:
     evolution = [{"year": int(r["annee"]), "cat": r["cat"],
                   "pace_min": _f(r["pace_s"]) / 60.0}
                  for _, r in best.iterrows() if _f(r["pace_s"]) is not None]
+
+    with _conn() as conn:
+        by_year_df = pd.read_sql_query(
+            "SELECT strftime('%Y', started_at) as year, SUM(distance_m) as dist "
+            "FROM activities WHERE (LOWER(sport) LIKE '%running%' OR LOWER(sport) = 'running') AND started_at IS NOT NULL "
+            "GROUP BY year ORDER BY year", conn)
+    dist_by_year = [{"year": int(r["year"]), "km": round(float(r["dist"] or 0) / 1000.0, 1)}
+                    for _, r in by_year_df.iterrows() if r["year"] is not None]
+    total_km = round(sum(d["km"] for d in dist_by_year), 1)
+
     return json.dumps({"records": records, "table": table, "vma_ref": vma_ref,
                        "vma_src": vma_src, "exercises": exercises,
-                       "evolution": evolution})
+                       "evolution": evolution, "total_km": total_km,
+                       "dist_by_year": dist_by_year})
 
 
 # ---------------------------------------------------------------------------
@@ -405,6 +500,18 @@ def velo(include_virtual: bool) -> str:
     pw_since = None
     if not curve.empty:
         pw_since = sorted({str(g).split(" ", 1)[0] for g in curve["groupe"]})[0]
+
+    with _conn() as conn:
+        query = ("SELECT strftime('%Y', started_at) as year, SUM(distance_m) as dist "
+                 "FROM activities WHERE (LOWER(sport) LIKE '%cycling%' OR LOWER(sport) LIKE '%biking%') AND started_at IS NOT NULL")
+        if not include_virtual:
+            query += " AND (sub_sport IS NULL OR sub_sport != 'virtual_activity')"
+        query += " GROUP BY year ORDER BY year"
+        by_year_df = pd.read_sql_query(query, conn)
+    dist_by_year = [{"year": int(r["year"]), "km": round(float(r["dist"] or 0) / 1000.0, 1)}
+                    for _, r in by_year_df.iterrows() if r["year"] is not None]
+    total_km = round(sum(d["km"] for d in dist_by_year), 1)
+
     return json.dumps({
         "records": records,
         "longest_km": _f(longest_row["distance_m"]) if longest_row is not None else None,
@@ -413,6 +520,7 @@ def velo(include_virtual: bool) -> str:
         "maxd_date": maxd_row["started_at"] if maxd_row is not None else None,
         "table": table, "curve": curve_rows, "excluded": excluded,
         "weights": weights, "pw_since": pw_since,
+        "total_km": total_km, "dist_by_year": dist_by_year,
     })
 
 
@@ -446,7 +554,18 @@ def swim() -> str:
     detail = [{"year": int(r["annee"]), "cat": r["cat"], "time": _f(r["time_s"]),
                "date": r["started_at"], "m": _f(r["distance_m"])}
               for _, r in best.sort_values(["annee", "cat"]).iterrows()]
-    return json.dumps({"records": records, "table": table, "detail": detail})
+
+    with _conn() as conn:
+        by_year_df = pd.read_sql_query(
+            "SELECT strftime('%Y', started_at) as year, SUM(distance_m) as dist "
+            "FROM activities WHERE (LOWER(sport) LIKE '%swim%' OR LOWER(sport) = 'swimming') AND started_at IS NOT NULL "
+            "GROUP BY year ORDER BY year", conn)
+    dist_by_year = [{"year": int(r["year"]), "km": round(float(r["dist"] or 0) / 1000.0, 1)}
+                    for _, r in by_year_df.iterrows() if r["year"] is not None]
+    total_km = round(sum(d["km"] for d in dist_by_year), 1)
+
+    return json.dumps({"records": records, "table": table, "detail": detail,
+                       "total_km": total_km, "dist_by_year": dist_by_year})
 
 
 # ---------------------------------------------------------------------------
