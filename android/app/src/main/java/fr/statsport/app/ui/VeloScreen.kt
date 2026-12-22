@@ -1,18 +1,22 @@
 package fr.statsport.app.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -23,6 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import fr.statsport.app.core.Models
 import fr.statsport.app.core.Repository
@@ -38,15 +43,26 @@ private val GROUP_COLORS = listOf(
     Color(0xFFFB8C00), Color(0xFF8E24AA), Color(0xFF00ACC1),
 )
 
+data class VeloCellDetails(
+    val dateIso: String?,
+    val cat: String,
+    val time: Double?,
+    val speed: Double?,
+    val valueStr: String?,
+    val powerW: Double?,
+)
+
 @Composable
 fun VeloScreen(repo: Repository) {
     val version by repo.version.collectAsState()
-    var includeVirtual by remember { mutableStateOf(false) }
+    var includeVirtual by remember { mutableStateOf(true) }
     var data by remember { mutableStateOf<VeloData?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(version, includeVirtual) {
+    var activeVeloDetails by remember { mutableStateOf<VeloCellDetails?>(null) }
+
+    LaunchedEffect(version) {
         try {
-            data = Models.velo(repo.json("velo", includeVirtual))
+            data = Models.velo(repo.json("velo", true))
         } catch (e: Exception) {
             error = e.message
         }
@@ -67,6 +83,14 @@ fun VeloScreen(repo: Repository) {
         return
     }
 
+    val totalKmDisplay = if (includeVirtual) {
+        if (d.distByYearStacked.isNotEmpty()) d.distByYearStacked.sumOf { it.totalKm } else d.totalKm
+    } else {
+        if (d.distByYearStacked.isNotEmpty()) d.distByYearStacked.sumOf { it.outdoorKm } else d.totalKm
+    }
+
+    val cardLabel = if (includeVirtual) "Distance totale vélo" else "Distance totale vélo (hors virtuel)"
+
     Column(
         Modifier
             .fillMaxSize()
@@ -74,65 +98,165 @@ fun VeloScreen(repo: Repository) {
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Text("🚴 Performance Vélo", style = MaterialTheme.typography.headlineSmall)
-
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Switch(checked = includeVirtual, onCheckedChange = { includeVirtual = it })
-            Text("Inclure le vélo virtuel", style = MaterialTheme.typography.bodyMedium)
-        }
-
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            KpiCard("Distance totale Vélo", fmt1(d.totalKm) + " km", Modifier.fillMaxWidth())
-        }
-
-        if (d.distByYear.isNotEmpty()) {
-            Text("Évolution de la distance par année", style = MaterialTheme.typography.titleMedium)
-            SimpleBarChart(
-                d.distByYear.map { BarItem(it.year.toString(), it.km.toFloat(), Color(0xFFFB8C00)) },
-                format = { String.format(Locale.FRANCE, "%.0f", it) + " km" },
+            KpiCard(
+                label = cardLabel,
+                value = fmt1(totalKmDisplay) + " km",
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { includeVirtual = !includeVirtual }
             )
         }
 
-        // Records tous temps + plus longue sortie + max D+.
+        if (d.distByYearStacked.isNotEmpty() || d.distByYear.isNotEmpty()) {
+            Text("Distance annuelle", style = MaterialTheme.typography.titleMedium)
+
+            val chartStackedItems = d.distByYearStacked.map { item ->
+                val vals = mutableMapOf<String, Float>()
+                vals["Vélo"] = item.outdoorKm.toFloat()
+                if (includeVirtual) {
+                    vals["Vélo virtuel"] = item.virtualKm.toFloat()
+                }
+                StackedBarItem(item.year.toString(), vals)
+            }
+
+            val chartColors = mapOf(
+                "Vélo" to Color(0xFFFB8C00), // Orange
+                "Vélo virtuel" to Color(0xFFE53935), // Rouge
+            )
+
+            StackedBarChart(
+                items = chartStackedItems,
+                enabledCategories = if (includeVirtual) setOf("Vélo", "Vélo virtuel") else setOf("Vélo"),
+                colors = chartColors,
+            )
+        }
+
+        // RP (2 lignes de 3 tuiles : 40km, 60km, 80km / 100km, max dist, Max D+).
         if (d.records.isNotEmpty() || d.longestKm != null || d.maxd != null) {
-            Text("Records et performances", style = MaterialTheme.typography.titleMedium)
-            Row(
-                Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                d.records.forEach { r ->
-                    Column(Modifier.width(120.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        KpiCard("Record ${r.cat}", fmtTime(r.time), Modifier.fillMaxWidth())
-                        Text(
-                            (r.speed?.let { String.format(Locale.FRANCE, "%.1f", it) + " km/h" } ?: "") +
-                                " · " + fmtDate(r.date),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+            Text("RP", style = MaterialTheme.typography.titleMedium)
+
+            val r40 = d.records.find { it.cat == "40 km" }
+            val r60 = d.records.find { it.cat == "60 km" }
+            val r80 = d.records.find { it.cat == "80 km" }
+            val r100 = d.records.find { it.cat == "100 km" }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Ligne 1 : 40 km / 60 km / 80 km
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    KpiCard(
+                        label = "40 km",
+                        value = if (r40?.time != null) fmtTimeCap(r40.time) else "—",
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable(enabled = r40 != null) {
+                                activeVeloDetails = VeloCellDetails(
+                                    dateIso = r40?.date,
+                                    cat = "40km",
+                                    time = r40?.time,
+                                    speed = r40?.speed,
+                                    valueStr = null,
+                                    powerW = r40?.powerW,
+                                )
+                            }
+                    )
+                    KpiCard(
+                        label = "60 km",
+                        value = if (r60?.time != null) fmtTimeCap(r60.time) else "—",
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable(enabled = r60 != null) {
+                                activeVeloDetails = VeloCellDetails(
+                                    dateIso = r60?.date,
+                                    cat = "60km",
+                                    time = r60?.time,
+                                    speed = r60?.speed,
+                                    valueStr = null,
+                                    powerW = r60?.powerW,
+                                )
+                            }
+                    )
+                    KpiCard(
+                        label = "80 km",
+                        value = if (r80?.time != null) fmtTimeCap(r80.time) else "—",
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable(enabled = r80 != null) {
+                                activeVeloDetails = VeloCellDetails(
+                                    dateIso = r80?.date,
+                                    cat = "80km",
+                                    time = r80?.time,
+                                    speed = r80?.speed,
+                                    valueStr = null,
+                                    powerW = r80?.powerW,
+                                )
+                            }
+                    )
                 }
-                if (d.longestKm != null) {
-                    Column(Modifier.width(120.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        KpiCard("Plus longue", fmt1(d.longestKm) + " km", Modifier.fillMaxWidth())
-                        Text(fmtDate(d.longestDate),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-                if (d.maxd != null) {
-                    Column(Modifier.width(120.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        KpiCard("Max D+", fmtInt(d.maxd) + " m", Modifier.fillMaxWidth())
-                        Text(fmtDate(d.maxdDate),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
+
+                // Ligne 2 : 100 km / max dist / Max D+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    KpiCard(
+                        label = "100 km",
+                        value = if (r100?.time != null) fmtTimeCap(r100.time) else "—",
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable(enabled = r100 != null) {
+                                activeVeloDetails = VeloCellDetails(
+                                    dateIso = r100?.date,
+                                    cat = "100km",
+                                    time = r100?.time,
+                                    speed = r100?.speed,
+                                    valueStr = null,
+                                    powerW = r100?.powerW,
+                                )
+                            }
+                    )
+                    KpiCard(
+                        label = "max dist",
+                        value = if (d.longestKm != null) "${Math.round(d.longestKm)}km" else "—",
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable(enabled = d.longestKm != null) {
+                                activeVeloDetails = VeloCellDetails(
+                                    dateIso = d.longestDate,
+                                    cat = "max dist",
+                                    time = null,
+                                    speed = null,
+                                    valueStr = if (d.longestKm != null) "${Math.round(d.longestKm)}km" else null,
+                                    powerW = null,
+                                )
+                            }
+                    )
+                    KpiCard(
+                        label = "Max D+",
+                        value = if (d.maxd != null) "${Math.round(d.maxd)}m" else "—",
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable(enabled = d.maxd != null) {
+                                activeVeloDetails = VeloCellDetails(
+                                    dateIso = d.maxdDate,
+                                    cat = "Max D+",
+                                    time = null,
+                                    speed = null,
+                                    valueStr = if (d.maxd != null) "${Math.round(d.maxd)}m" else null,
+                                    powerW = null,
+                                )
+                            }
+                    )
                 }
             }
         }
 
-        // Tableau année × record.
+        // RPA (Records par année).
         if (d.table.isNotEmpty()) {
-            Text("Records par année", style = MaterialTheme.typography.titleMedium)
+            Text("RPA", style = MaterialTheme.typography.titleMedium)
             DataGrid(
                 listOf("Année") + VELO_CATS + listOf("Plus longue (km)", "Max D+ (m)"),
                 d.table.map { t ->
@@ -170,5 +294,77 @@ fun VeloScreen(repo: Repository) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+    }
+
+    // Bulle d'information au milieu de l'écran lors du clic sur une tuile
+    activeVeloDetails?.let { details ->
+        AlertDialog(
+            onDismissRequest = { activeVeloDetails = null },
+            confirmButton = {
+                TextButton(onClick = { activeVeloDetails = null }) {
+                    Text("Fermer")
+                }
+            },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = fmtDate(details.dateIso),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+
+                    Text(
+                        text = details.cat,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+
+                    if (details.time != null && details.time > 0) {
+                        Text(
+                            text = fmtTimeCap(details.time),
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    } else if (!details.valueStr.isNullOrBlank()) {
+                        Text(
+                            text = details.valueStr,
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    if (details.speed != null && details.speed > 0) {
+                        Text(
+                            text = String.format(Locale.FRANCE, "%.1fkm/h", details.speed),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+
+                    val powerTxt = if (details.powerW != null && details.powerW > 0) {
+                        "${Math.round(details.powerW)}w"
+                    } else {
+                        "non mesuré"
+                    }
+
+                    Text(
+                        text = powerTxt,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                }
+            }
+        )
     }
 }

@@ -438,8 +438,9 @@ def velo(include_virtual: bool) -> str:
     from sportdata.stats import VELO_SPLITS
     with _conn() as conn:
         sv = pd.read_sql_query(
-            "SELECT kind, annee, cat, time_s, distance_m, elev_m, virtuel, "
-            "activity_id, started_at FROM stats_velo", conn)
+            "SELECT s.kind, s.annee, s.cat, s.time_s, s.distance_m, s.elev_m, s.virtuel, "
+            "s.activity_id, s.started_at, a.avg_power "
+            "FROM stats_velo s LEFT JOIN activities a ON a.id = s.activity_id", conn)
         curve = pd.read_sql_query(
             "SELECT groupe, d_s, wkg, activity_id, started_at, distance_m "
             "FROM stats_power", conn)
@@ -463,7 +464,8 @@ def velo(include_virtual: bool) -> str:
             t = _f(r["time_s"])
             records.append({"cat": label, "time": t,
                             "speed": round((splits[label] / t) * 3.6, 1) if t else None,
-                            "date": r["started_at"]})
+                            "date": r["started_at"],
+                            "power_w": _f(r["avg_power"])})
     longest = sv[sv["kind"] == "longest"]
     longest_row = (longest.loc[longest["distance_m"].idxmax()]
                    if not longest.empty else None)
@@ -501,14 +503,34 @@ def velo(include_virtual: bool) -> str:
         pw_since = sorted({str(g).split(" ", 1)[0] for g in curve["groupe"]})[0]
 
     with _conn() as conn:
-        query = ("SELECT strftime('%Y', started_at) as year, SUM(distance_m) as dist "
-                 "FROM activities WHERE (LOWER(sport) LIKE '%cycling%' OR LOWER(sport) LIKE '%biking%') AND started_at IS NOT NULL")
-        if not include_virtual:
-            query += " AND (sub_sport IS NULL OR sub_sport != 'virtual_activity')"
-        query += " GROUP BY year ORDER BY year"
-        by_year_df = pd.read_sql_query(query, conn)
-    dist_by_year = [{"year": int(r["year"]), "km": round(float(r["dist"] or 0) / 1000.0, 1)}
-                    for _, r in by_year_df.iterrows() if r["year"] is not None]
+        acts_velo = pd.read_sql_query(
+            "SELECT strftime('%Y', started_at) as year, distance_m, sub_sport, source_file "
+            "FROM activities WHERE (LOWER(sport) LIKE '%cycling%' OR LOWER(sport) LIKE '%biking%') AND started_at IS NOT NULL", conn)
+
+    dist_by_year_stacked = []
+    if not acts_velo.empty:
+        is_virt = ((acts_velo["sub_sport"] == "virtual_activity")
+                   | acts_velo["source_file"].fillna("").str.contains("_virtual_ride.zip"))
+        acts_velo["is_virt"] = is_virt
+        acts_velo["km"] = acts_velo["distance_m"].fillna(0) / 1000.0
+
+        by_year_outdoor = acts_velo[~acts_velo["is_virt"]].groupby("year")["km"].sum()
+        by_year_virtual = acts_velo[acts_velo["is_virt"]].groupby("year")["km"].sum()
+
+        all_years = sorted({int(y) for y in acts_velo["year"].dropna().unique()})
+        for y in all_years:
+            sy = str(y)
+            out_k = round(float(by_year_outdoor.get(sy, 0.0)), 1)
+            virt_k = round(float(by_year_virtual.get(sy, 0.0)), 1)
+            dist_by_year_stacked.append({
+                "year": y,
+                "outdoor_km": out_k,
+                "virtual_km": virt_k,
+                "total_km": round(out_k + virt_k, 1)
+            })
+
+    dist_by_year = [{"year": d["year"], "km": d["total_km"] if include_virtual else d["outdoor_km"]}
+                    for d in dist_by_year_stacked]
     total_km = round(sum(d["km"] for d in dist_by_year), 1)
 
     return json.dumps({
@@ -520,6 +542,7 @@ def velo(include_virtual: bool) -> str:
         "table": table, "curve": curve_rows, "excluded": excluded,
         "weights": weights, "pw_since": pw_since,
         "total_km": total_km, "dist_by_year": dist_by_year,
+        "dist_by_year_stacked": dist_by_year_stacked,
     })
 
 

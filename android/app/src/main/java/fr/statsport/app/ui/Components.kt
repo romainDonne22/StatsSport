@@ -1,6 +1,7 @@
 package fr.statsport.app.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -130,6 +131,7 @@ fun DataGrid(
     rows: List<List<String>>,
     modifier: Modifier = Modifier,
     cellBackgrounds: List<List<Color?>>? = null,
+    onCellClick: ((rowIndex: Int, colIndex: Int) -> Unit)? = null,
 ) {
     if (headers.isEmpty()) return
 
@@ -174,10 +176,15 @@ fun DataGrid(
                 headers.indices.forEach { colIdx ->
                     val cellText = r.getOrNull(colIdx) ?: ""
                     val customBg = cellBackgrounds?.getOrNull(rowIndex)?.getOrNull(colIdx)
+                    val isClickable = onCellClick != null && colIdx > 0 && cellText != "—" && cellText.isNotBlank()
                     val cellModifier = Modifier
                         .weight(1f)
                         .then(
                             if (customBg != null) Modifier.background(customBg, RoundedCornerShape(4.dp))
+                            else Modifier
+                        )
+                        .then(
+                            if (isClickable && onCellClick != null) Modifier.clickable { onCellClick(rowIndex, colIdx) }
                             else Modifier
                         )
                         .padding(horizontal = 3.dp, vertical = 5.dp)

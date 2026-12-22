@@ -49,12 +49,19 @@ data class CapData(val records: List<Record>, val table: List<CapCell>,
                    val exercises: List<ExRow>, val evolution: List<EvoPoint>,
                    val totalKm: Double = 0.0, val distByYear: List<DistYear> = emptyList())
 
-data class VeloRecord(val cat: String, val time: Double?, val speed: Double?, val date: String?)
+data class VeloRecord(val cat: String, val time: Double?, val speed: Double?, val date: String?, val powerW: Double? = null)
 
 data class VeloCell(val year: Int, val cells: Map<String, Double?>,
                     val longestKm: Double?, val maxd: Double?)
 
 data class CurvePoint(val group: String, val d: Int, val wkg: Double, val src: String)
+
+data class VeloYearStacked(
+    val year: Int,
+    val outdoorKm: Double,
+    val virtualKm: Double,
+    val totalKm: Double,
+)
 
 data class VeloData(val records: List<VeloRecord>,
                     val longestKm: Double?, val longestDate: String?,
@@ -62,7 +69,8 @@ data class VeloData(val records: List<VeloRecord>,
                     val table: List<VeloCell>, val curve: List<CurvePoint>,
                     val excluded: List<String>, val weights: Map<String, List<Double>>,
                     val pwSince: String?,
-                    val totalKm: Double = 0.0, val distByYear: List<DistYear> = emptyList())
+                    val totalKm: Double = 0.0, val distByYear: List<DistYear> = emptyList(),
+                    val distByYearStacked: List<VeloYearStacked> = emptyList())
 
 data class SwimCell(val year: Int, val cells: Map<String, Double?>)
 
@@ -227,7 +235,7 @@ object Models {
         val o = JSONObject(j)
         val records = (0 until (o.optJSONArray("records")?.length() ?: 0)).map {
             val r = o.getJSONArray("records").getJSONObject(it)
-            VeloRecord(r.s("cat") ?: "", r.d("time"), r.d("speed"), r.s("date"))
+            VeloRecord(r.s("cat") ?: "", r.d("time"), r.d("speed"), r.s("date"), r.d("power_w"))
         }
         val table = (0 until (o.optJSONArray("table")?.length() ?: 0)).map {
             val t = o.getJSONArray("table").getJSONObject(it)
@@ -245,9 +253,13 @@ object Models {
                 listOf(a.getDouble(0), a.getDouble(1))
             }
         } ?: emptyMap()
+        val distByYearStacked = (0 until (o.optJSONArray("dist_by_year_stacked")?.length() ?: 0)).map {
+            val s = o.getJSONArray("dist_by_year_stacked").getJSONObject(it)
+            VeloYearStacked(s.optInt("year"), s.optDouble("outdoor_km"), s.optDouble("virtual_km"), s.optDouble("total_km"))
+        }
         return VeloData(records, o.d("longest_km"), o.s("longest_date"),
             o.d("maxd"), o.s("maxd_date"), table, curve, excluded, weights, o.s("pw_since"),
-            o.optDouble("total_km"), parseDistByYear(o))
+            o.optDouble("total_km"), parseDistByYear(o), distByYearStacked)
     }
 
     fun swim(j: String): SwimData {

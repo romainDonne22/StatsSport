@@ -2,8 +2,9 @@ package fr.statsport.app.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -17,11 +18,16 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -31,6 +37,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -54,7 +63,7 @@ fun StackedBarChart(
     colors: Map<String, Color>,
     height: Dp = 200.dp,
     barWidth: Dp = 48.dp,
-    format: (Float) -> String = { String.format(Locale.FRANCE, "%.0f", it) },
+    format: (Float) -> String = { "${Math.round(it)}Km" },
 ) {
     if (items.isEmpty()) {
         Text("Pas de données.", style = MaterialTheme.typography.bodySmall)
@@ -66,8 +75,8 @@ fun StackedBarChart(
     }
     val maxV = totals.maxOrNull()?.coerceAtLeast(1e-6f) ?: 1e-6f
     val scrollState = rememberScrollState()
+    var touchedIndex by remember { mutableStateOf<Int?>(null) }
 
-    // Scroller automatiquement vers les 6 derniers mois (la fin de la liste).
     LaunchedEffect(items, enabledCategories) {
         scrollState.scrollTo(scrollState.maxValue)
     }
@@ -89,17 +98,43 @@ fun StackedBarChart(
                     .horizontalScroll(scrollState)
             ) {
                 Column(Modifier.width(totalWidth)) {
-                    Canvas(Modifier.fillMaxWidth().height(height)) {
-                        val left = 6.dp.toPx()
+                    val actualBarWidthPx = with(LocalDensity.current) { actualBarWidth.toPx() }
+
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(height)
+                            .pointerInput(items, enabledCategories) {
+                                awaitEachGesture {
+                                    val down = awaitFirstDown()
+                                    val idx = (down.position.x / actualBarWidthPx)
+                                        .toInt()
+                                        .coerceIn(0, items.size - 1)
+                                    touchedIndex = idx
+                                    do {
+                                        val event = awaitPointerEvent()
+                                        val pos = event.changes.firstOrNull()?.position
+                                        if (pos != null) {
+                                            val curIdx = (pos.x / actualBarWidthPx)
+                                                .toInt()
+                                                .coerceIn(0, items.size - 1)
+                                            touchedIndex = curIdx
+                                        }
+                                    } while (event.changes.any { it.pressed })
+                                    touchedIndex = null
+                                }
+                            }
+                    ) {
+                        val plotW = size.width
+                        val plotH = size.height
                         val bottom = 4.dp.toPx()
                         val top = 4.dp.toPx()
-                        val plotW = size.width - left * 2
-                        val plotH = size.height - top - bottom
+                        val usableH = plotH - top - bottom
 
                         drawLine(
                             Color.LightGray,
-                            Offset(left, top + plotH),
-                            Offset(left + plotW, top + plotH),
+                            Offset(0f, top + usableH),
+                            Offset(plotW, top + usableH),
                             1f,
                         )
 
@@ -107,14 +142,14 @@ fun StackedBarChart(
                         val w = plotW / n
 
                         items.forEachIndexed { i, item ->
-                            val x = left + w * i + w * 0.15f
                             val bw = w * 0.7f
+                            val x = w * i + (w - bw) / 2f
 
-                            var currentY = top + plotH
+                            var currentY = top + usableH
                             val activeCategories = item.values.filterKeys { it in enabledCategories }
 
                             activeCategories.forEach { (cat, valFloat) ->
-                                val segH = plotH * (valFloat / maxV).coerceIn(0f, 1f)
+                                val segH = usableH * (valFloat / maxV).coerceIn(0f, 1f)
                                 if (segH > 0.5f) {
                                     val segColor = colors[cat] ?: Color(0xFF757575)
                                     val segTop = currentY - segH
@@ -127,14 +162,63 @@ fun StackedBarChart(
                                     currentY = segTop
                                 }
                             }
+
+                            // Affichage de la bulle au toucher au milieu de la barre
+                            if (touchedIndex == i) {
+                                val totalVal = totals.getOrNull(i) ?: 0f
+                                val valText = "${Math.round(totalVal)}Km"
+                                val textPaint = android.graphics.Paint().apply {
+                                    color = android.graphics.Color.BLACK
+                                    textSize = 12.dp.toPx()
+                                    isFakeBoldText = true
+                                    textAlign = android.graphics.Paint.Align.CENTER
+                                }
+
+                                val stackH = usableH * (totalVal / maxV).coerceIn(0f, 1f)
+                                val textY = if (stackH > 28.dp.toPx()) {
+                                    top + usableH - stackH / 2f + 4.dp.toPx()
+                                } else {
+                                    (top + usableH - stackH - 8.dp.toPx()).coerceAtLeast(top + 12.dp.toPx())
+                                }
+
+                                val bgWidth = 56.dp.toPx()
+                                val bgHeight = 22.dp.toPx()
+                                val bgLeft = x + bw / 2f - bgWidth / 2f
+                                val bgTop = textY - 14.dp.toPx()
+
+                                drawRoundRect(
+                                    color = Color.White,
+                                    topLeft = Offset(bgLeft, bgTop),
+                                    size = Size(bgWidth, bgHeight),
+                                    cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx()),
+                                )
+                                drawRoundRect(
+                                    color = Color.Black,
+                                    topLeft = Offset(bgLeft, bgTop),
+                                    size = Size(bgWidth, bgHeight),
+                                    cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx()),
+                                    style = Stroke(width = 1.5.dp.toPx())
+                                )
+
+                                drawContext.canvas.nativeCanvas.drawText(
+                                    valText,
+                                    x + bw / 2f,
+                                    textY,
+                                    textPaint,
+                                )
+                            }
                         }
                     }
-                    Row(Modifier.fillMaxWidth().padding(start = 6.dp)) {
+
+                    // Libellés sous les barres (alignement parfait)
+                    Row(Modifier.fillMaxWidth()) {
                         items.forEach { item ->
-                            Box(Modifier.width(actualBarWidth)) {
+                            Box(
+                                modifier = Modifier.width(actualBarWidth),
+                                contentAlignment = Alignment.Center
+                            ) {
                                 Text(
                                     text = item.label,
-                                    modifier = Modifier.fillMaxWidth(),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = Color.Gray,
                                     textAlign = TextAlign.Center,
@@ -160,7 +244,7 @@ fun SimpleBarChart(
     items: List<BarItem>,
     height: Dp = 200.dp,
     barWidth: Dp = 32.dp,
-    format: (Float) -> String = { String.format(Locale.FRANCE, "%.0f", it) },
+    format: (Float) -> String = { "${Math.round(it)}Km" },
 ) {
     if (items.isEmpty()) {
         Text("Pas de données.", style = MaterialTheme.typography.bodySmall)
@@ -168,6 +252,7 @@ fun SimpleBarChart(
     }
     val maxV = items.maxOf { it.value }.coerceAtLeast(1e-6f)
     val scrollState = rememberScrollState()
+    var touchedIndex by remember { mutableStateOf<Int?>(null) }
 
     LaunchedEffect(items) {
         scrollState.scrollTo(scrollState.maxValue)
@@ -190,40 +275,117 @@ fun SimpleBarChart(
                     .horizontalScroll(scrollState)
             ) {
                 Column(Modifier.width(totalWidth)) {
-                    Canvas(Modifier.fillMaxWidth().height(height)) {
-                        val left = 6.dp.toPx()
+                    val actualBarWidthPx = with(LocalDensity.current) { actualBarWidth.toPx() }
+
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(height)
+                            .pointerInput(items) {
+                                awaitEachGesture {
+                                    val down = awaitFirstDown()
+                                    val idx = (down.position.x / actualBarWidthPx)
+                                        .toInt()
+                                        .coerceIn(0, items.size - 1)
+                                    touchedIndex = idx
+                                    do {
+                                        val event = awaitPointerEvent()
+                                        val pos = event.changes.firstOrNull()?.position
+                                        if (pos != null) {
+                                            val curIdx = (pos.x / actualBarWidthPx)
+                                                .toInt()
+                                                .coerceIn(0, items.size - 1)
+                                            touchedIndex = curIdx
+                                        }
+                                    } while (event.changes.any { it.pressed })
+                                    touchedIndex = null
+                                }
+                            }
+                    ) {
+                        val plotW = size.width
+                        val plotH = size.height
                         val bottom = 4.dp.toPx()
                         val top = 4.dp.toPx()
-                        val plotW = size.width - left * 2
-                        val plotH = size.height - top - bottom
+                        val usableH = plotH - top - bottom
+
                         drawLine(
                             Color.LightGray,
-                            Offset(left, top + plotH),
-                            Offset(left + plotW, top + plotH),
+                            Offset(0f, top + usableH),
+                            Offset(plotW, top + usableH),
                             1f,
                         )
+
                         val n = items.size
                         val w = plotW / n
+
                         items.forEachIndexed { i, item ->
-                            val x = left + w * i + w * 0.15f
                             val bw = w * 0.7f
-                            val h = plotH * (item.value / maxV).coerceIn(0f, 1f)
+                            val x = w * i + (w - bw) / 2f
+                            val h = usableH * (item.value / maxV).coerceIn(0f, 1f)
+
                             if (h > 0.5f) {
                                 drawRoundRect(
                                     item.color,
-                                    Offset(x, top + plotH - h),
+                                    Offset(x, top + usableH - h),
                                     Size(bw, h),
                                     CornerRadius(3.dp.toPx(), 3.dp.toPx()),
                                 )
                             }
+
+                            // Affichage de la bulle au toucher au milieu de la barre
+                            if (touchedIndex == i) {
+                                val valText = "${Math.round(item.value)}Km"
+                                val textPaint = android.graphics.Paint().apply {
+                                    color = android.graphics.Color.BLACK
+                                    textSize = 12.dp.toPx()
+                                    isFakeBoldText = true
+                                    textAlign = android.graphics.Paint.Align.CENTER
+                                }
+
+                                val textY = if (h > 28.dp.toPx()) {
+                                    top + usableH - h / 2f + 4.dp.toPx()
+                                } else {
+                                    (top + usableH - h - 8.dp.toPx()).coerceAtLeast(top + 12.dp.toPx())
+                                }
+
+                                val bgWidth = 56.dp.toPx()
+                                val bgHeight = 22.dp.toPx()
+                                val bgLeft = x + bw / 2f - bgWidth / 2f
+                                val bgTop = textY - 14.dp.toPx()
+
+                                drawRoundRect(
+                                    color = Color.White,
+                                    topLeft = Offset(bgLeft, bgTop),
+                                    size = Size(bgWidth, bgHeight),
+                                    cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx()),
+                                )
+                                drawRoundRect(
+                                    color = item.color,
+                                    topLeft = Offset(bgLeft, bgTop),
+                                    size = Size(bgWidth, bgHeight),
+                                    cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx()),
+                                    style = Stroke(width = 1.5.dp.toPx())
+                                )
+
+                                drawContext.canvas.nativeCanvas.drawText(
+                                    valText,
+                                    x + bw / 2f,
+                                    textY,
+                                    textPaint,
+                                )
+                            }
                         }
                     }
-                    Row(Modifier.fillMaxWidth().padding(start = 6.dp)) {
+
+                    // Libellés sous les barres (alignement parfait)
+                    Row(Modifier.fillMaxWidth()) {
                         items.forEach { item ->
-                            Box(Modifier.width(actualBarWidth)) {
+                            Box(
+                                modifier = Modifier.width(actualBarWidth),
+                                contentAlignment = Alignment.Center
+                            ) {
                                 Text(
                                     text = item.label,
-                                    modifier = Modifier.fillMaxWidth(),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = Color.Gray,
                                     textAlign = TextAlign.Center,
