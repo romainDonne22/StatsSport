@@ -108,9 +108,28 @@ fun CapScreen(repo: Repository) {
         // Meilleures performances par année.
         if (d.table.isNotEmpty()) {
             Text("Records par année", style = MaterialTheme.typography.titleMedium)
-            DataGrid(
-                listOf("Année") + CAP_CATS,
+
+            val allTimeBestPace = remember(d.table) {
+                CAP_CATS.associateWith { cat ->
+                    d.table.mapNotNull { it.cells[cat] }.minOrNull()
+                }
+            }
+
+            val capCellBackgrounds = remember(d.table, allTimeBestPace) {
                 d.table.map { t ->
+                    listOf(null) + CAP_CATS.map { c ->
+                        val p = t.cells[c]
+                        val bestP = allTimeBestPace[c]
+                        if (p != null && bestP != null && Math.abs(p - bestP) < 1e-4) {
+                            Color(0xFF43A047).copy(alpha = 0.35f)
+                        } else null
+                    }
+                }
+            }
+
+            DataGrid(
+                headers = listOf("Année") + CAP_CATS,
+                rows = d.table.map { t ->
                     listOf(t.year.toString()) + CAP_CATS.map { c ->
                         val p = t.cells[c]
                         val tm = t.times[c]
@@ -119,9 +138,10 @@ fun CapScreen(repo: Repository) {
                         else "${fmtTimeCap(tm)}\n${fmtPace(p)}\n${fmtShortDate(dt)}"
                     }
                 },
+                cellBackgrounds = capCellBackgrounds,
             )
             Text(
-                "Format des cases : Temps / Allure (/km) / Date (jj/mm/aa).",
+                "Format : Temps / Allure (/km) / Date (jj/mm/aa). Cases vertes : record absolu toute année confondue.",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

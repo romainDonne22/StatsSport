@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -48,8 +49,8 @@ fun fmtTimeCap(s: Double?): String {
     val m = (sec % 3600) / 60
     val ss = sec % 60
     return when {
-        h > 0 -> "%dh%02dmin%02ds".format(h, m, ss)
-        m > 0 -> "%dmin%02ds".format(m, ss)
+        h > 0 -> "%dh%02dm".format(h, m)
+        m > 0 -> "%dm%02ds".format(m, ss)
         else -> "%ds".format(ss)
     }
 }
@@ -124,7 +125,12 @@ fun KpiCard(label: String, value: String, modifier: Modifier = Modifier) {
  * parfait des cellules et des en-têtes de colonnes.
  */
 @Composable
-fun DataGrid(headers: List<String>, rows: List<List<String>>, modifier: Modifier = Modifier) {
+fun DataGrid(
+    headers: List<String>,
+    rows: List<List<String>>,
+    modifier: Modifier = Modifier,
+    cellBackgrounds: List<List<Color?>>? = null,
+) {
     if (headers.isEmpty()) return
 
     Column(
@@ -167,12 +173,22 @@ fun DataGrid(headers: List<String>, rows: List<List<String>>, modifier: Modifier
             ) {
                 headers.indices.forEach { colIdx ->
                     val cellText = r.getOrNull(colIdx) ?: ""
+                    val customBg = cellBackgrounds?.getOrNull(rowIndex)?.getOrNull(colIdx)
+                    val cellModifier = Modifier
+                        .weight(1f)
+                        .then(
+                            if (customBg != null) Modifier.background(customBg, RoundedCornerShape(4.dp))
+                            else Modifier
+                        )
+                        .padding(horizontal = 3.dp, vertical = 5.dp)
+
                     Text(
                         text = cellText,
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(horizontal = 4.dp, vertical = 6.dp),
-                        style = MaterialTheme.typography.bodySmall,
+                        modifier = cellModifier,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.sp,
+                            lineHeight = 13.sp,
+                        ),
                         color = MaterialTheme.colorScheme.onSurface,
                         textAlign = if (colIdx == 0) TextAlign.Start else TextAlign.Center,
                         maxLines = 4,

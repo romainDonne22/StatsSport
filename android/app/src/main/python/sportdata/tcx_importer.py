@@ -68,15 +68,25 @@ def _parse_time(val: str | None) -> str | None:
     except Exception:
         return val
 
+KNOWN_SPORTS = {
+    "cycling", "biking", "road_biking", "mountain_biking", "gravel_cycling",
+    "e_biking", "indoor_cycling", "cyclocross", "virtual_cycling", "bmx",
+    "running", "trail_running", "treadmill_running", "track_running", "virtual_running",
+    "swimming", "lap_swimming", "open_water_swimming", "swim", "pool_swimming",
+    "hiking", "hike", "walking", "walk", "training", "fitness", "strength_training",
+    "cardio_training", "alpine_skiing", "skiing", "rowing", "paddling"
+}
+
+GENERIC_KEYWORDS = {"other", "generic", "uncategorized", "unknown", "activity", "autre"}
+
 def _api_sport_from_label(label: str | None) -> str | None:
     if not label:
         return None
-    # Extrait la typeKey entre la date (ex: 2024-11-12 ou 20241112) et .zip
     m = re.search(r"_(?:\d{4}[-_]\d{2}[-_]\d{2}|\d{8})_([a-zA-Z0-9_]+)\.zip", label, re.IGNORECASE)
     if m:
-        type_key = m.group(1).lower().strip()
-        if type_key:
-            return type_key
+        key = m.group(1).lower().strip()
+        if key and key not in GENERIC_KEYWORDS:
+            return key
     return None
 
 def parse_tcx(path: Path, api_sport: str | None = None, member_name: str | None = None):
@@ -99,7 +109,15 @@ def parse_tcx(path: Path, api_sport: str | None = None, member_name: str | None 
     tcx_sport_raw = act.get("Sport", "")
     api_sp = api_sport.lower().strip() if api_sport else None
     tcx_sp = tcx_sport_raw.lower().strip() if tcx_sport_raw else None
-    sport = api_sp or tcx_sp
+
+    # Le nom du ZIP fait foi s'il correspond à un sport valide connu.
+    # Si le nom du ZIP est absent, non conforme ou 'other'/'generic', on retombe sur le Sport du TCX.
+    if api_sp and api_sp in KNOWN_SPORTS:
+        sport = api_sp
+    elif tcx_sp and tcx_sp not in GENERIC_KEYWORDS:
+        sport = tcx_sp
+    else:
+        sport = api_sp or tcx_sp
 
     creator = _first_child(act, "Creator")
     creator_name = _text(creator, "Name") if creator is not None else None

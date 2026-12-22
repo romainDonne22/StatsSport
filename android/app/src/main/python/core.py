@@ -386,7 +386,6 @@ def cap() -> str:
         table.append({
             "year": int(y),
             "cells": {r["cat"]: _f(r["pace_s"]) for _, r in g.iterrows()},
-            "times": {r["cat"]: _f(r["time_s"]) for _, r in g.iterrows()},
             "dates": {r["cat"]: r["started_at"] for _, r in g.iterrows()},
         })
     # VMA de référence : la plus haute VMA du tableau sur les 2 dernières années.
